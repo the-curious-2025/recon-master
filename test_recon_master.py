@@ -1,6 +1,9 @@
 """Basic tests for ReconMaster. Run with: python -m unittest -v"""
 
 import unittest
+from unittest import mock
+
+import requests
 
 from recon_master import ReconMaster, parse_ports
 
@@ -68,6 +71,36 @@ class VulnerabilityTests(unittest.TestCase):
         recon.results['open_ports'] = [{'port': 443, 'service': 'https'}]
         recon.check_vulnerabilities()
         self.assertEqual(recon.results['vulnerabilities'], [])
+
+
+class HeaderCheckTests(unittest.TestCase):
+    def _response(self, headers):
+        response = requests.Response()
+        response.status_code = 200
+        response.url = "https://example.com/"
+        response.headers.update(headers)
+        return response
+
+    def test_lowercase_header_names_count_as_present(self):
+        recon = ReconMaster("example.com")
+        headers = {
+            'content-security-policy': "default-src 'self'",
+            'x-frame-options': 'DENY',
+            'x-content-type-options': 'nosniff',
+            'strict-transport-security': 'max-age=31536000',
+            'referrer-policy': 'no-referrer',
+        }
+        with mock.patch.object(requests.Session, 'get', return_value=self._response(headers)):
+            recon.check_headers()
+        self.assertEqual(recon.results['vulnerabilities'], [])
+
+    def test_missing_header_is_reported(self):
+        recon = ReconMaster("example.com")
+        with mock.patch.object(requests.Session, 'get', return_value=self._response({'x-frame-options': 'DENY'})):
+            recon.check_headers()
+        details = recon.results['vulnerabilities'][0]['details']
+        self.assertIn('Content-Security-Policy', details)
+        self.assertNotIn('X-Frame-Options', details)
 
 
 if __name__ == "__main__":

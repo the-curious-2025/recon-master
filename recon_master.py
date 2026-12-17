@@ -41,9 +41,20 @@ class ReconMaster:
 
     def _resolve_target_ip(self):
         try:
-            self.results['target_ip'] = socket.gethostbyname(self.target)
+            # getaddrinfo handles IPv4 and IPv6; gethostbyname only knows IPv4
+            info = socket.getaddrinfo(self.target, None, proto=socket.IPPROTO_TCP)
+            self.results['target_ip'] = info[0][4][0]
         except socket.gaierror:
             self.results['target_ip'] = 'unresolved'
+
+    def _url_host(self):
+        """Host part for URLs: IPv6 literals need square brackets."""
+        try:
+            if ipaddress.ip_address(self.target).version == 6:
+                return f"[{self.target}]"
+        except ValueError:
+            pass
+        return self.target
 
     def enumerate_subdomains(self):
         """Enumerate common subdomains for domain targets only."""
@@ -83,18 +94,17 @@ class ReconMaster:
 
         def scan_port(port):
             try:
-                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-                    sock.settimeout(self.timeout)
-                    result = sock.connect_ex((self.target, port))
-                if result == 0:
-                    try:
-                        service = socket.getservbyport(port)
-                    except OSError:
-                        service = 'unknown'
-                    with self.lock:
-                        open_ports.append({'port': port, 'service': service})
+                # create_connection picks IPv4 or IPv6 to match the target
+                with socket.create_connection((self.target, port), timeout=self.timeout):
+                    pass
             except OSError:
                 return
+            try:
+                service = socket.getservbyport(port)
+            except OSError:
+                service = 'unknown'
+            with self.lock:
+                open_ports.append({'port': port, 'service': service})
 
         with ThreadPoolExecutor(max_workers=self.threads) as executor:
             futures = [executor.submit(scan_port, port) for port in self.ports]
@@ -107,22 +117,23 @@ class ReconMaster:
     def _header_candidate_urls(self):
         """Build URLs to probe, preferring open web ports (including non-standard)."""
         open_ports = [item['port'] for item in self.results['open_ports']]
+        host = self._url_host()
         candidates = []
 
         if 443 in open_ports:
-            candidates.append(f"https://{self.target}")
+            candidates.append(f"https://{host}")
         if 80 in open_ports:
-            candidates.append(f"http://{self.target}")
+            candidates.append(f"http://{host}")
 
         for port in open_ports:
             if port in (80, 443):
                 continue
-            candidates.append(f"https://{self.target}:{port}")
-            candidates.append(f"http://{self.target}:{port}")
+            candidates.append(f"https://{host}:{port}")
+            candidates.append(f"http://{host}:{port}")
 
         # Fall back to the bare host when no ports were scanned or found open.
         if not candidates:
-            candidates = [f"https://{self.target}", f"http://{self.target}"]
+            candidates = [f"https://{host}", f"http://{host}"]
 
         return candidates
 

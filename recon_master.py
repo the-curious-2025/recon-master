@@ -154,7 +154,10 @@ class ReconMaster:
                     'Strict-Transport-Security',
                     'Referrer-Policy',
                 ]
-                missing = [name for name in required_headers if name not in headers]
+                # HTTP header names are case-insensitive, and many servers send them
+                # in lower case, so check against requests' case-insensitive mapping
+                # rather than the plain dict copy kept for the report.
+                missing = [name for name in required_headers if name not in response.headers]
                 if missing:
                     self.results['vulnerabilities'].append({
                         'type': 'Missing Security Headers',

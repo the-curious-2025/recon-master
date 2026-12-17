@@ -1,5 +1,6 @@
 """Basic tests for ReconMaster. Run with: python -m unittest -v"""
 
+import socket
 import unittest
 from unittest import mock
 
@@ -57,6 +58,13 @@ class HeaderCandidateTests(unittest.TestCase):
         self.assertIn("https://example.com:8099", urls)
         self.assertIn("http://example.com:8099", urls)
 
+    def test_ipv6_host_is_bracketed(self):
+        recon = ReconMaster("::1")
+        self.assertEqual(
+            recon._header_candidate_urls(),
+            ["https://[::1]", "http://[::1]"],
+        )
+
 
 class VulnerabilityTests(unittest.TestCase):
     def test_flags_sensitive_port(self):
@@ -101,6 +109,29 @@ class HeaderCheckTests(unittest.TestCase):
         details = recon.results['vulnerabilities'][0]['details']
         self.assertIn('Content-Security-Policy', details)
         self.assertNotIn('X-Frame-Options', details)
+
+
+class PortScanTests(unittest.TestCase):
+    def _scan_listener(self, family, address):
+        try:
+            server = socket.socket(family, socket.SOCK_STREAM)
+            server.bind((address, 0))
+        except OSError:
+            self.skipTest(f"{address} is not available on this machine")
+        with server:
+            server.listen()
+            port = server.getsockname()[1]
+            recon = ReconMaster(address, ports=[port], threads=1, timeout=1.0)
+            recon.scan_ports()
+        return port, [item['port'] for item in recon.results['open_ports']]
+
+    def test_finds_open_port_on_ipv4(self):
+        port, found = self._scan_listener(socket.AF_INET, "127.0.0.1")
+        self.assertEqual(found, [port])
+
+    def test_finds_open_port_on_ipv6(self):
+        port, found = self._scan_listener(socket.AF_INET6, "::1")
+        self.assertEqual(found, [port])
 
 
 if __name__ == "__main__":
